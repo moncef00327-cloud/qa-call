@@ -54,7 +54,7 @@
   if (!window.LivekitClient) { status("تعذر تحميل المكتبة – تأكد من الإنترنت وحدّث الصفحة"); $("call").disabled = true; return; }
   const LK = window.LivekitClient;
 
-  function ui(inCall){ $("call").style.display = inCall ? "none" : ""; $("hang").style.display = inCall ? "" : "none"; }
+  function ui(inCall){ $("call").style.display = inCall ? "none" : ""; $("hang").style.display = inCall ? "inline-block" : "none"; }
 
   async function call(){
     $("call").disabled = true; status("جاري الاتصال…");
