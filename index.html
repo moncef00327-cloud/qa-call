@@ -32,7 +32,7 @@
   <button id="call">اتصل</button>
   <button id="hang">إنهاء</button>
   <div><span id="agentlbl">المساعدة</span><span id="dot" class="dot"></span></div>
-  <small>المكالمة صوت فقط ولا تتسجل. بيطلب المتصفح إذن المايك عند الضغط.</small>
+  <small>المكالمة صوت فقط ولا تتسجل، وأقصى مدة لها 4 دقائق. بيطلب المتصفح إذن المايك عند الضغط.</small>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/livekit-client@2.25.0/dist/livekit-client.umd.min.js"></script>
 <script>
@@ -45,7 +45,8 @@
   const hashToken = hp.get("t");
   const $ = id => document.getElementById(id);
   const status = t => { $("status").textContent = t; };
-  let room = null;
+  const WRAP_UP_MS = 210000, MAX_CALL_MS = 240000;               // at 3:30 the agent is told to wrap up; at 4:00 the call is cut
+  let room = null, timers = [];
   if (!hashToken && !TOKEN_SERVER_ID) { status("الرابط ناقص – اطلب رابط جديد"); $("call").disabled = true; return; }
   if (hashToken) try {
     const exp = JSON.parse(atob(hashToken.split(".")[1].replace(/-/g,"+").replace(/_/g,"/"))).exp * 1000;
@@ -61,7 +62,9 @@
     try {
       let url = hp.get("u") || DEFAULT_URL, token = hashToken;
       if (!token) {                                   // no link token: ask the token server for a fresh one
-        const r = await LK.TokenSource.developmentTokenServer(TOKEN_SERVER_ID).fetch({ agentName: AGENT_NAME });
+        // optional #n=<name>&c=<country>: the agent greets the customer by name and uses that country's dialect
+        const meta = JSON.stringify({ customer_name: hp.get("n") || "", customer_country: hp.get("c") || "" });
+        const r = await LK.TokenSource.developmentTokenServer(TOKEN_SERVER_ID).fetch({ agentName: AGENT_NAME, agentMetadata: meta });
         url = r.serverUrl; token = r.participantToken;
       }
       room = new LK.Room({ adaptiveStream: false, dynacast: false,
@@ -71,11 +74,13 @@
       });
       room.on(LK.RoomEvent.TrackUnsubscribed, (track) => { track.detach().forEach(e => e.remove()); });
       room.on(LK.RoomEvent.ParticipantConnected, p => { if (p.isAgent) { status("المساعدة معك الحين، تفضّل"); $("dot").classList.add("on"); } });
-      room.on(LK.RoomEvent.ParticipantDisconnected, p => { if (p.isAgent) { $("dot").classList.remove("on"); } });
+      room.on(LK.RoomEvent.ParticipantDisconnected, p => { if (p.isAgent) { $("dot").classList.remove("on"); room && room.disconnect(); } });
       room.on(LK.RoomEvent.AudioPlaybackStatusChanged, () => { if (!room.canPlaybackAudio) status("اضغط على الشاشة لتشغيل الصوت"); });
-      room.on(LK.RoomEvent.Disconnected, () => { status("انتهت المكالمة. تقدر تتصل مرة ثانية."); $("dot").classList.remove("on"); ui(false); $("call").disabled = false; room = null; });
+      room.on(LK.RoomEvent.Disconnected, () => { timers.forEach(clearTimeout); timers = []; status("انتهت المكالمة. تقدر تتصل مرة ثانية."); $("dot").classList.remove("on"); ui(false); $("call").disabled = false; room = null; });
       await room.connect(url, token, { autoSubscribe: true });
       ui(true);                                       // hang-up available as soon as we are in
+      timers.push(setTimeout(() => { room && room.localParticipant.sendText("TIME_UP", { topic: "lk.chat" }).catch(() => {}); }, WRAP_UP_MS));
+      timers.push(setTimeout(() => { room && room.disconnect(); }, MAX_CALL_MS));
       room.startAudio().catch(() => {});              // unlock autoplay inside the tap gesture
       room.localParticipant.setMicrophoneEnabled(true).catch(e => {
         status(/permission|NotAllowed/i.test(String(e && e.message || e)) ? "لازم تسمح للمايك عشان المكالمة" : "تعذر تشغيل المايك");
