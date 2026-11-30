@@ -38,14 +38,17 @@
 <script>
 (function(){
   const DEFAULT_URL = "wss://quantum-aether-voice-lszs79zf.livekit.cloud";
-  const hp = new URLSearchParams(location.hash.slice(1));      // token only in the hash: never sent to the server
-  const token = hp.get("t"), url = hp.get("u") || DEFAULT_URL;
+  // LiveKit Cloud development token server: lets the page get its own call token, so the plain page URL always works.
+  const TOKEN_SERVER_ID = "quantumaethervoice-17h2ni";
+  const AGENT_NAME = "customer-support-11b8";                   // agent deployed on LiveKit Cloud (Agent Builder)
+  const hp = new URLSearchParams(location.hash.slice(1));      // optional token in the hash: never sent to the server
+  const hashToken = hp.get("t");
   const $ = id => document.getElementById(id);
   const status = t => { $("status").textContent = t; };
   let room = null;
-  if (!token) { status("الرابط ناقص – اطلب رابط جديد"); $("call").disabled = true; return; }
-  try {
-    const exp = JSON.parse(atob(token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/"))).exp * 1000;
+  if (!hashToken && !TOKEN_SERVER_ID) { status("الرابط ناقص – اطلب رابط جديد"); $("call").disabled = true; return; }
+  if (hashToken) try {
+    const exp = JSON.parse(atob(hashToken.split(".")[1].replace(/-/g,"+").replace(/_/g,"/"))).exp * 1000;
     if (Date.now() > exp) { status("انتهت صلاحية الرابط – اطلب رابط جديد"); $("call").disabled = true; return; }
   } catch(e) {}
   if (!window.LivekitClient) { status("تعذر تحميل المكتبة – تأكد من الإنترنت وحدّث الصفحة"); $("call").disabled = true; return; }
@@ -56,6 +59,11 @@
   async function call(){
     $("call").disabled = true; status("جاري الاتصال…");
     try {
+      let url = hp.get("u") || DEFAULT_URL, token = hashToken;
+      if (!token) {                                   // no link token: ask the token server for a fresh one
+        const r = await LK.TokenSource.developmentTokenServer(TOKEN_SERVER_ID).fetch({ agentName: AGENT_NAME });
+        url = r.serverUrl; token = r.participantToken;
+      }
       room = new LK.Room({ adaptiveStream: false, dynacast: false,
         audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       room.on(LK.RoomEvent.TrackSubscribed, (track) => {
