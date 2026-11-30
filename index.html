@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>Quantum Aether – مكالمة</title>
+<style>
+  :root{color-scheme:dark}
+  html,body{margin:0;height:100%;background:#0b1220;color:#e8eefc;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
+  main{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:24px;box-sizing:border-box;text-align:center}
+  h1{font-size:20px;font-weight:600;margin:0;letter-spacing:.3px}
+  .brand{direction:ltr;unicode-bidi:isolate}
+  #status{font-size:17px;min-height:26px;opacity:.9}
+  button{border:0;border-radius:999px;width:180px;height:180px;font-size:28px;font-weight:700;color:#fff;cursor:pointer;
+         -webkit-tap-highlight-color:transparent;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+  #call{background:#1fa463}
+  #hang{background:#d93b3b;display:none}
+  button:disabled{opacity:.5}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#555;margin-inline-start:8px;vertical-align:middle}
+  .dot.on{background:#1fa463;animation:p 1.2s infinite}
+  @keyframes p{50%{opacity:.35}}
+  small{opacity:.6;font-size:13px;max-width:320px;line-height:1.6}
+</style>
+</head>
+<body>
+<main>
+  <h1>مساعدة <span class="brand">Quantum Aether</span></h1>
+  <div id="status">اضغط «اتصل» للبدء</div>
+  <button id="call">اتصل</button>
+  <button id="hang">إنهاء</button>
+  <div><span id="agentlbl">المساعدة</span><span id="dot" class="dot"></span></div>
+  <small>المكالمة صوت فقط ولا تتسجل. بيطلب المتصفح إذن المايك عند الضغط.</small>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.25.0/dist/livekit-client.umd.min.js"></script>
+<script>
+(function(){
+  const DEFAULT_URL = "wss://quantum-aether-voice-lszs79zf.livekit.cloud";
+  const hp = new URLSearchParams(location.hash.slice(1));      // token only in the hash: never sent to the server
+  const token = hp.get("t"), url = hp.get("u") || DEFAULT_URL;
+  const $ = id => document.getElementById(id);
+  const status = t => { $("status").textContent = t; };
+  let room = null;
+  if (!token) { status("الرابط ناقص – اطلب رابط جديد"); $("call").disabled = true; return; }
+  try {
+    const exp = JSON.parse(atob(token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/"))).exp * 1000;
+    if (Date.now() > exp) { status("انتهت صلاحية الرابط – اطلب رابط جديد"); $("call").disabled = true; return; }
+  } catch(e) {}
+  if (!window.LivekitClient) { status("تعذر تحميل المكتبة – تأكد من الإنترنت وحدّث الصفحة"); $("call").disabled = true; return; }
+  const LK = window.LivekitClient;
+
+  function ui(inCall){ $("call").style.display = inCall ? "none" : ""; $("hang").style.display = inCall ? "" : "none"; }
+
+  async function call(){
+    $("call").disabled = true; status("جاري الاتصال…");
+    try {
+      room = new LK.Room({ adaptiveStream: false, dynacast: false,
+        audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      room.on(LK.RoomEvent.TrackSubscribed, (track) => {
+        if (track.kind === "audio") { const el = track.attach(); el.autoplay = true; el.playsInline = true; document.body.appendChild(el); }
+      });
+      room.on(LK.RoomEvent.TrackUnsubscribed, (track) => { track.detach().forEach(e => e.remove()); });
+      room.on(LK.RoomEvent.ParticipantConnected, p => { if (p.isAgent) { status("المساعدة معك الحين، تفضّل"); $("dot").classList.add("on"); } });
+      room.on(LK.RoomEvent.ParticipantDisconnected, p => { if (p.isAgent) { $("dot").classList.remove("on"); } });
+      room.on(LK.RoomEvent.AudioPlaybackStatusChanged, () => { if (!room.canPlaybackAudio) status("اضغط على الشاشة لتشغيل الصوت"); });
+      room.on(LK.RoomEvent.Disconnected, () => { status("انتهت المكالمة. تقدر تتصل مرة ثانية."); $("dot").classList.remove("on"); ui(false); $("call").disabled = false; room = null; });
+      await room.connect(url, token, { autoSubscribe: true });
+      ui(true);                                       // hang-up available as soon as we are in
+      room.startAudio().catch(() => {});              // unlock autoplay inside the tap gesture
+      room.localParticipant.setMicrophoneEnabled(true).catch(e => {
+        status(/permission|NotAllowed/i.test(String(e && e.message || e)) ? "لازم تسمح للمايك عشان المكالمة" : "تعذر تشغيل المايك");
+      });
+      const agentHere = [...room.remoteParticipants.values()].some(p => p.isAgent);
+      status(agentHere ? "المساعدة معك الحين، تفضّل" : "متصل… ننتظر المساعدة تنضم");
+      if (agentHere) $("dot").classList.add("on");
+    } catch (e) {
+      console.error(e);
+      const msg = String(e && e.message || e);
+      status(/permission|NotAllowed/i.test(msg) ? "لازم تسمح للمايك عشان المكالمة" : "تعذر الاتصال – حاول مرة ثانية");
+      try { room && room.disconnect(); } catch(_){}
+      room = null; ui(false); $("call").disabled = false;
+    }
+  }
+  $("call").addEventListener("click", call);
+  $("hang").addEventListener("click", () => { status("جاري الإنهاء…"); room && room.disconnect(); });
+  document.addEventListener("click", () => { if (room && !room.canPlaybackAudio) room.startAudio(); });
+})();
+</script>
+</body>
+</html>
