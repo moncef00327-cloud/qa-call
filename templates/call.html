@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="{{ lang }}" dir="{{ t.dir }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{{ t.title }}</title>
+  <style>
+    body{margin:0;font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;background:#0b1930;color:#eaf0ff;
+         display:flex;min-height:100vh;align-items:center;justify-content:center}
+    main{max-width:28rem;padding:1.5rem;text-align:center}
+    h1{font-size:1.4rem;margin:0 0 1rem}
+    #status{min-height:1.5rem;opacity:.85;margin:.75rem 0}
+    button{font-size:1.1rem;padding:.8rem 1.6rem;border-radius:999px;border:0;margin:.3rem;cursor:pointer}
+    #call{background:#3ad29f;color:#06231a}
+    #hang{background:#2a3b57;color:#eaf0ff}
+    button:disabled{opacity:.5;cursor:default}
+    small{display:block;margin-top:1.25rem;opacity:.65;line-height:1.5}
+  </style>
+</head>
+<body>
+<main>
+  <h1>{{ t.title }}</h1>
+  <p id="status">{{ t.ready }}</p>
+  <button id="call">{{ t.call }}</button>
+  <button id="hang" disabled>{{ t.hang }}</button>
+  <small>{{ t.privacy }}</small>
+</main>
+<script src="/static/livekit-client.umd.min.js"></script>
+<script>
+  const WS = "{{ ws }}", LANG = "{{ lang }}";
+  const WRAP_UP_MS = 210000, MAX_CALL_MS = 240000;   // TIME_UP at 3:30, disconnect at 4:00
+  const T = {ended:"{{ t.ended }}", connecting:"{{ t.connecting }}", live:"{{ t.live }}",
+             err:"{{ t.err }}", ending:"{{ t.ending }}", nolib:"{{ t.nolib }}"};
+  const $ = id => document.getElementById(id);
+  const say = m => { $("status").textContent = m; };
+  const hp = new URLSearchParams(location.hash.slice(1));   // optional #n=<name>&c=<country>
+  let room = null, timers = [];
+
+  function cleanup(){ timers.forEach(clearTimeout); timers = []; $("call").disabled = false; $("hang").disabled = true; }
+
+  async function start(){
+    if(!window.LivekitClient){ say(T.nolib); return; }
+    const LK = window.LivekitClient;
+    $("call").disabled = true;
+    try{
+      say(T.connecting);
+      const q = new URLSearchParams();
+      if(hp.get("n")) q.set("n", hp.get("n"));
+      if(hp.get("c")) q.set("c", hp.get("c"));
+      q.set("lang", LANG);
+      const source = LK.TokenSource.endpoint("/api/voice/token?" + q.toString());
+      const r = await source.fetch();
+      const url = r.serverUrl || r.server_url || WS;
+      const token = r.participantToken || r.participant_token;
+      room = new LK.Room();
+      room.on(LK.RoomEvent.Disconnected, () => { cleanup(); say(T.ended); });
+      room.on(LK.RoomEvent.ParticipantDisconnected, p => { if(p.isAgent && room){ room.disconnect(); } });
+      await room.connect(url, token, { autoSubscribe: true });
+      await room.localParticipant.setMicrophoneEnabled(true);
+      say(T.live);
+      $("hang").disabled = false;
+      timers.push(setTimeout(() => { if(room) room.localParticipant.sendText("TIME_UP", { topic: "lk.chat" }).catch(()=>{}); }, WRAP_UP_MS));
+      timers.push(setTimeout(() => { if(room) room.disconnect(); }, MAX_CALL_MS));
+    }catch(e){ say(T.err); cleanup(); }
+  }
+
+  $("call").addEventListener("click", start);
+  $("hang").addEventListener("click", () => { say(T.ending); if(room) room.disconnect(); });
+</script>
+</body>
+</html>
